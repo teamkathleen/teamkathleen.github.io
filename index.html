@@ -210,17 +210,15 @@ img.badge { border: 0; background: none; object-fit: cover; }
 /* Finish tape */
 .tape-wrap { margin-top: 44px; text-align: center; }
 .tape { position: relative; overflow: hidden; background: var(--coral); color: #fff; border-block: 4px solid var(--navy); transform: rotate(-1.2deg); margin: 0 calc(-1 * var(--gutter)); }
-.tape .track-names { display: inline-flex; gap: 0; white-space: nowrap; padding: 12px 0; font-family: var(--varsity); font-size: clamp(18px, 2.2vw, 26px); text-transform: uppercase; animation: tape 40s linear infinite; }
+.tape .track-names { display: inline-flex; gap: 0; white-space: nowrap; padding: 12px 0; font-family: var(--varsity); font-size: clamp(18px, 2.2vw, 26px); text-transform: uppercase; will-change: transform; }
 .tape .track-names span { padding: 0 22px; }
 .tape .track-names span::after { content: "★"; color: var(--gold); padding-left: 44px; }
-@keyframes tape { to { transform: translateX(-50%); } }
 .tape-wrap .pull { max-width: 720px; margin: 36px auto 0; text-align: left; }
 
 @media (max-width: 760px) {
   .stats { grid-template-columns: 1fr; }
   .tier.finish { grid-column: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .tape .track-names { animation: none; } }
 
 /* ---------- SHARE ---------- */
 .share-band { background: var(--sky); }
@@ -715,12 +713,45 @@ img.badge { border: 0; background: none; object-fit: cover; }
   // That file is refreshed daily from GivenGain by scripts/sync_givengain.py. The numbers baked into
   // the HTML are the fallback if it can't load.
   const tape = document.getElementById('tape-names');
-  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  function fillTape(names) {
-    const list = names.length ? names : ['Your name here', 'Every donor', 'Every gift', 'Team Kathleen'];
-    const loop = Array(Math.max(2, Math.ceil(24 / list.length) * 2)).fill(list).flat();  // even count of copies so the -50% loop is seamless
-    tape.innerHTML = loop.map(n => `<span>${esc(n)}</span>`).join('');
+  // The tape holds only enough names to cover the screen. Each frame it slides left at a steady speed, and a name that
+  // has scrolled off is moved to the back of the line with the next name in the list. Keeping the strip short avoids
+  // the blank tape phones showed when one very wide strip was animated, and the speed no longer grows with the list.
+  const TAPE_SPEED = 70;  // px per second
+  let tapeNames = [], tapeNext = 0, tapeX = 0, tapeLast = 0, tapeOn = false;
+  const stillTape = matchMedia('(prefers-reduced-motion: reduce)');
+  function addTapeName() {
+    const s = document.createElement('span');
+    s.textContent = tapeNames[tapeNext++ % tapeNames.length];
+    tape.appendChild(s);
   }
+  function topUpTape() {
+    const need = tape.parentElement.clientWidth * 1.5 + 400;
+    for (let i = 0; tape.offsetWidth + tapeX < need && i < 200; i++) addTapeName();
+  }
+  function fillTape(names) {
+    tapeNames = names.length ? names : ['Your name here', 'Every donor', 'Every gift', 'Team Kathleen'];
+    tape.textContent = ''; tapeNext = 0; tapeX = 0;
+    tape.style.transform = '';
+    topUpTape();
+  }
+  function tapeFrame(t) {
+    if (!tapeOn) return;
+    const dt = tapeLast ? Math.min(t - tapeLast, 100) / 1000 : 0;
+    tapeLast = t;
+    tapeX -= TAPE_SPEED * dt;
+    let first = tape.firstElementChild;
+    while (first && -tapeX >= first.offsetWidth) { tapeX += first.offsetWidth; first.remove(); first = tape.firstElementChild; }
+    topUpTape();
+    tape.style.transform = `translateX(${tapeX.toFixed(2)}px)`;
+    requestAnimationFrame(tapeFrame);
+  }
+  // Run only while the tape is on screen, and not at all for people who ask for reduced motion.
+  new IntersectionObserver(([e]) => {
+    const on = e.isIntersecting && !stillTape.matches;
+    if (on && !tapeOn) { tapeOn = true; tapeLast = 0; requestAnimationFrame(tapeFrame); }
+    else if (!on) tapeOn = false;
+  }).observe(tape.parentElement);
+  addEventListener('resize', topUpTape);
   fillTape(DONORS);
 
   fetch('data/campaign.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : Promise.reject()).then(d => {
