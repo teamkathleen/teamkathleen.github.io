@@ -5,7 +5,8 @@ Run it any time:   python3 scripts/sync_givengain.py
 It also runs daily on GitHub Actions (.github/workflows/sync-givengain.yml).
 
 What gets published, on purpose:
-  - the amount raised and the goal
+  - the amount raised and the goal (GivenGain's headline total, which includes gifts recorded
+    outside GivenGain, such as company matches)
   - donor names exactly as GivenGain shows them publicly, each name once
 What never gets published:
   - anonymous donors, individual gift amounts, messages, fees, timestamps
@@ -51,15 +52,22 @@ def fetch_timeline():
 
 def main():
     project = get_json(f"{API}/{PROJECT_ID}")
-    raised = project.get("amountRaised", project.get("stats", {}).get("raised"))
+    stats = project.get("stats", {})
+    # stats.total is the headline number on the GivenGain page: online gifts plus offline ones
+    # (company matches, checks). amountRaised / stats.raised count online gifts only.
+    raised = stats.get("total", project.get("amountRaised", stats.get("raised")))
     target = project.get("target")
     if not isinstance(raised, (int, float)) or not isinstance(target, (int, float)):
         sys.exit("GivenGain's project data changed shape; not overwriting campaign.json.")
 
-    donations = [i["payload"] for i in fetch_timeline() if i.get("type") == "donation" and "payload" in i]
+    # Online and offline gifts number their ids separately, so order by the timeline's date instead.
+    gifts = sorted((i for i in fetch_timeline()
+                    if i.get("type") in ("donation", "offplatform-donation") and "payload" in i),
+                   key=lambda i: i.get("timestamp") or "", reverse=True)
+    donations = [i["payload"] for i in gifts]
     names, seen = [], set()
     # Newest first, each person once.
-    for d in sorted(donations, key=lambda d: d.get("id", 0), reverse=True):
+    for d in donations:
         name = (d.get("donor") or "").strip()
         if d.get("anonymous") or not name or name.lower().startswith("anonymous"):
             continue
@@ -73,7 +81,7 @@ def main():
         "target": target,
         "donorCount": len(donations),
         "donors": names,
-        "source": f"https://www.givengain.com/project/{PROJECT_ID}",
+        "source": "https://www.givengain.com/project/kathleen-raising-funds-for-girls-on-the-run-greater-boston-129854",
         "updated": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
     }
 
